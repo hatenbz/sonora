@@ -37,6 +37,7 @@ mod potoken;
 mod profile;
 mod queue;
 mod radio_stations;
+mod ratings;
 mod recent;
 mod releases;
 mod remote;
@@ -117,6 +118,7 @@ pub use queue::{
     RemoteQueuePick, Resume, Stub,
 };
 pub use radio_stations::RadioStations;
+pub use ratings::Ratings;
 pub use recent::Recent;
 pub use releases::{Releases, ReleasesState};
 pub use remote::{Remote, attach as attach_remote};
@@ -346,6 +348,8 @@ pub struct Sonora {
     pub queue: Entity<Queue>,
     /// The internet radio stations of the Radio page.
     pub radio_stations: Entity<RadioStations>,
+    /// The stars the listener gave their tracks, where the provider keeps ratings.
+    pub ratings: Entity<Ratings>,
     /// The new releases of the followed artists.
     pub releases: Entity<Releases>,
     /// The tracks the listener reposted to their followers.
@@ -513,6 +517,7 @@ pub fn init(
     });
     let radio_stations =
         cx.new(|cx| RadioStations::new(session.clone(), database.clone(), io.clone(), cx));
+    let ratings = cx.new(|cx| Ratings::new(session.clone(), io.clone(), cx));
     let usage = cx.new(|cx| Usage::new(session.clone(), database, io.clone(), cx));
     let pins = cx.new(|cx| Pins::new(settings.clone(), library.clone(), session.clone(), cx));
     let potoken = potoken::attach(cx);
@@ -594,6 +599,7 @@ pub fn init(
         challenges,
         queue,
         radio_stations,
+        ratings,
         releases,
         requirements,
         scan,
