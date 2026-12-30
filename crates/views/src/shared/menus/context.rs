@@ -9,8 +9,8 @@ use music::features::{
 };
 use music::universal::Lookup;
 use music::{
-    Album, Filed, GenreItem, ItemId, MediaKind, Playlist, RadioSeed, SavedArtist, SongRef, Station,
-    Track, TrackId,
+    Album, Filed, GenreItem, ItemId, MediaKind, Playlist, RadioSeed, Rating, SavedArtist, SongRef,
+    Station, Track, TrackId,
 };
 use router::{Destination, navigate};
 use state::{
@@ -126,6 +126,8 @@ pub(crate) struct ItemMenu {
     artist_submenu: SubmenuState,
     /// The Copy link submenu of a song, with its universal link and its provider link.
     link_submenu: SubmenuState,
+    /// The Rating submenu of a song or an album, with its stars and Clear rating.
+    rating_submenu: SubmenuState,
     /// The scrollbar of the one long submenu a menu holds, the playlists of a track or the
     /// folders a playlist or folder can move to.
     playlist_scrollbar: Entity<Scrollbar>,
@@ -140,6 +142,7 @@ impl ItemMenu {
             folder_submenu: SubmenuState::default(),
             artist_submenu: SubmenuState::default(),
             link_submenu: SubmenuState::default(),
+            rating_submenu: SubmenuState::default(),
             playlist_scrollbar,
             playlist_search: MenuSearch::new("menu-search-playlists", cx),
             folder_search: MenuSearch::new("menu-search-folders", cx),
@@ -153,6 +156,7 @@ impl ItemMenu {
         self.folder_search.reset();
         self.artist_submenu.reset();
         self.link_submenu.reset();
+        self.rating_submenu.reset();
         self.playlist_scrollbar
             .read(cx)
             .scroll()
@@ -387,6 +391,62 @@ impl ItemMenu {
         }
     }
 
+    /// The Rating submenu of one song.
+    fn track_rating_item(&self, track: &Track, cx: &App) -> MenuItem {
+        let ratings = Sonora::global(cx).ratings.clone();
+        let current = ratings.read(cx).rating(track);
+        let track = track.clone();
+        self.rating_item("rate-track", current, move |next, cx| {
+            ratings.update(cx, |ratings, cx| ratings.rate(&track, next, cx));
+        })
+    }
+
+    /// The Rating submenu of one album, laid out as a song's is.
+    fn album_rating_item(&self, album: &Album, cx: &App) -> MenuItem {
+        let ratings = Sonora::global(cx).ratings.clone();
+        let current = ratings.read(cx).rating_album(album);
+        let album = album.clone();
+        self.rating_item("rate-album", current, move |next, cx| {
+            ratings.update(cx, |ratings, cx| ratings.rate_album(&album, next, cx));
+        })
+    }
+
+    /// The Rating submenu of one rateable thing: its stars from one to five with the one it holds
+    /// checked, then Clear rating, which `on_pick` takes the stars the listener picks, `None` to
+    /// clear them. Clear rating is greyed out on a thing without stars, so the rows do not move
+    /// under the pointer. `root` names the submenu's own row.
+    fn rating_item(
+        &self,
+        root: &'static str,
+        current: Option<Rating>,
+        on_pick: impl Fn(Option<Rating>, &mut App) + Clone + 'static,
+    ) -> MenuItem {
+        let stars = (1..=5).map(|stars| {
+            let on_pick = on_pick.clone();
+            MenuItem::new(format!("rate-{stars}"), t!("rating-stars", stars = stars))
+                .icon("icons/star.svg")
+                .checked(current.is_some_and(|rating| rating.stars() == stars))
+                .on_click(move |_, _, cx| on_pick(Rating::new(stars), cx))
+        });
+        let clear = {
+            let on_pick = on_pick.clone();
+            let item = MenuItem::new("rate-clear", t!("rating-clear"))
+                .icon("icons/x.svg")
+                .on_click(move |_, _, cx| on_pick(None, cx));
+            match current {
+                Some(_) => item,
+                None => item.disabled(),
+            }
+        };
+        let menu = Menu::new("rating-submenu")
+            .items(stars)
+            .item(MenuItem::separator("rating-separator"))
+            .item(clear);
+        MenuItem::new(root, t!("menu-rating"))
+            .icon("icons/star.svg")
+            .submenu(menu, self.rating_submenu.clone())
+    }
+
     /// The state of the Copy link submenu, for a menu built outside this one such as an
     /// artist's.
     pub(crate) fn link_submenu(&self) -> SubmenuState {
@@ -593,6 +653,12 @@ impl ItemMenu {
                         reposts.update(cx, |reposts, cx| reposts.toggle(&id, cx));
                     })
             });
+        // a song of a provider that keeps ratings gets its stars here, the current one checked
+        let rating = track
+            .id
+            .as_ref()
+            .filter(|id| !many && Sonora::global(cx).ratings.read(cx).can_rate(id, cx))
+            .map(|_| self.track_rating_item(track, cx));
         let tiles = track_tiles(tracks, &ids, shelf, imported, pinnable, cx);
 
         sections(
@@ -603,6 +669,7 @@ impl ItemMenu {
                 add_to_playlist
                     .into_iter()
                     .chain(library_action)
+                    .chain(rating)
                     .chain(repost)
                     .collect(),
                 vec![next, queue, last],
@@ -1134,7 +1201,7 @@ fn album_tiles(album: &Album, cx: &App) -> Vec<Tile> {
 }
 
 /// An album's menu, laid out like a track's: the tiles on top, then playing the album, Add to
-/// playlist, the queue and the link. `menus` holds the playlist submenu's state.
+/// playlist, the rating, the queue and the link. `menus` holds the playlist submenu's state.
 pub(crate) fn album_menu(
     album: Album,
     playback: Entity<Playback>,
@@ -1142,6 +1209,12 @@ pub(crate) fn album_menu(
     cx: &App,
 ) -> Menu {
     let album_id = album.id.clone();
+    // an album of a provider that keeps ratings gets its stars here, the current one checked
+    let rating = Sonora::global(cx)
+        .ratings
+        .read(cx)
+        .can_rate_album(&album_id, cx)
+        .then(|| menus.album_rating_item(&album, cx));
     let from = Origin::album(album_id.clone()).named(album.name.clone());
     let add_to_playlist = MenuItem::new(
         "add-album-to-playlist",
@@ -1167,7 +1240,7 @@ pub(crate) fn album_menu(
                 from.clone(),
                 playback.clone(),
             )],
-            vec![add_to_playlist],
+            vec![add_to_playlist].into_iter().chain(rating).collect(),
             radio_item(
                 RadioSeed::Album,
                 &album_id,

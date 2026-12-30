@@ -24,6 +24,7 @@ menu-downloading = Downloading. Click to stop
 menu-start-radio = Start radio
 menu-repost = Repost
 menu-unrepost = Remove repost
+menu-rating = Rating
 menu-go-to-album = Go to album
 menu-go-to-artist = Go to artist
 menu-go-to-folder = Go to folder

@@ -54,6 +54,7 @@ use crate::shared::menus::ItemMenu;
 use crate::shared::page::Page;
 use crate::shared::picks::Picks;
 use crate::shared::pins::Pinned as _;
+use crate::shared::rating::{self, Stars};
 use crate::shared::shelved::{Shelved, routed};
 use crate::shared::stage::Stage;
 use crate::shared::text::short;
@@ -154,6 +155,8 @@ impl SongView {
         .detach();
         let reposts = Sonora::global(cx).reposts.clone();
         cx.observe(&reposts, |_, _, cx| cx.notify()).detach();
+        let ratings = Sonora::global(cx).ratings.clone();
+        cx.observe(&ratings, |_, _, cx| cx.notify()).detach();
         // the comments button lights while the panel shows this song's comments
         let comments = Sonora::global(cx).comments.clone();
         cx.observe(&comments, |_, _, cx| cx.notify()).detach();
@@ -286,12 +289,13 @@ impl SongView {
             })
     }
 
-    /// The hero's row of buttons, which play, like, repost and discuss the song, start its
+    /// The hero's row of buttons, which play, like, rate, repost and discuss the song, start its
     /// station and show a local song's file, and the line of who liked it when the row has no
     /// room for it, which then goes under the hero. The buttons the row has no room for leave
     /// it, the station and the repost first, since the song's menu offers both, as it then
-    /// offers the file. Play, the heart and More always show. `panel` is whether the window has
-    /// room for the right sidebar, which the comments open in.
+    /// offers the file. Play, the heart and More always show, and the stars follow them wherever
+    /// the provider keeps ratings. `panel` is whether the window has room for the right sidebar,
+    /// which the comments open in.
     fn actions(
         &self,
         track: &Track,
@@ -302,13 +306,22 @@ impl SongView {
         let gap = ACTION_GAP.to_pixels(window.rem_size());
         let play = HeroPlayButton::new("play-song", vec![track.clone()], self.playback.clone());
         let like = self.like_button(track, cx);
+        // stars show only where the song's provider keeps ratings, so no control is drawn in vain
+        let stars = track
+            .id
+            .as_ref()
+            .is_some_and(|id| Sonora::global(cx).ratings.read(cx).can_rate(id, cx))
+            .then(|| Stars::track("song-rating", track));
 
         let taken = play.width(window, cx)
             + gap
             + cx.theme().metrics.control
             + like
                 .as_ref()
-                .map_or(Pixels::ZERO, |like| like.measure(window, cx) + gap);
+                .map_or(Pixels::ZERO, |like| like.measure(window, cx) + gap)
+            + stars
+                .as_ref()
+                .map_or(Pixels::ZERO, |_| rating::width(cx) + gap);
         let width = Page::content_width(window, cx.theme().metrics.inset * 2., cx);
         let mut spare = PageHero::room(width, window, cx) - taken;
         let mut fits = |button: Option<Button>| {
@@ -349,6 +362,7 @@ impl SongView {
             .children(radio)
             .children(reveal)
             .child(overflow)
+            .children(stars)
             .children(likers.take_if(|_| beside).map(|line| {
                 div()
                     .flex_1()

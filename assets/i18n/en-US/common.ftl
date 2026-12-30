@@ -314,3 +314,14 @@ nav-return-top = Back to top
 # power
 wake-reason = Music is playing
 autostart-reason = Open Sonora when you log in
+
+# rating
+rating-stars = { $stars ->
+    [one] { $stars } star
+   *[other] { $stars } stars
+}
+rating-clear-stars = Clear rating of { $stars ->
+    [one] { $stars } star
+   *[other] { $stars } stars
+}
+rating-clear = Clear rating

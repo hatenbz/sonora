@@ -37,6 +37,7 @@ use crate::shared::hero::{
     ACTION_GAP, HeroMetaStrip, HeroPlayButton, PageHero, copyright_notices, release_date_label,
 };
 use crate::shared::page::Page;
+use crate::shared::rating::{self, Stars};
 use crate::shared::shelved::Shelved;
 use crate::shared::shelves::CardRail;
 use crate::shared::stage::Stage;
@@ -279,6 +280,9 @@ impl DetailView {
         // shows may have changed, since a rebuild drops the open menu and the selection.
         let downloads = Sonora::global(cx).downloads.clone();
         cx.observe(&downloads, |_, _, cx| cx.notify()).detach();
+        // a changed rating only redraws the hero's stars
+        let ratings = Sonora::global(cx).ratings.clone();
+        cx.observe(&ratings, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&downloads, |this, _, _: &DownloadsChanged, cx| {
             if this.table.narrowed(cx) {
                 this.rebuild(cx);
@@ -570,13 +574,25 @@ impl DetailView {
             play = play.load_origin(None);
             shuffle = shuffle.load_origin(None);
         }
+        // The album's stars stand in the row where its provider keeps ratings; a playlist has none.
+        let stars = self
+            .detail
+            .read(cx)
+            .album()
+            .filter(|album| {
+                Sonora::global(cx)
+                    .ratings
+                    .read(cx)
+                    .can_rate_album(&album.id, cx)
+            })
+            .map(|album| Stars::album("detail-rating", album));
         let menu = self.menu(cx);
+        let gap = ACTION_GAP.to_pixels(window.rem_size());
+        let step = theme.metrics.control + gap;
         // Buttons whose action the overflow menu also offers fold into it from the right when
         // the row runs out of room, Download first and Shuffle last. Play and More always show.
         let mut spare = match menu.is_some() {
             true => {
-                let gap = ACTION_GAP.to_pixels(window.rem_size());
-                let step = theme.metrics.control + gap;
                 // The list's tools share the row with the buttons.
                 let tools = step * DETAIL_TOOLS + theme.metrics.pad * 2.;
                 let room =
@@ -587,6 +603,16 @@ impl DetailView {
             }
             false => usize::MAX,
         };
+        // The stars take as many places in the row as the row of them is wide, and leave it when
+        // it cannot hold them all, since the album's menu still offers them.
+        let stars = stars.filter(|_| {
+            let places = ((rating::width(cx) + gap) / step).ceil() as usize;
+            let fits = spare >= places;
+            if fits {
+                spare -= places;
+            }
+            fits
+        });
         let mut fits = || match spare {
             0 => false,
             _ => {
@@ -652,6 +678,7 @@ impl DetailView {
                 false => hero.actions(library).actions(download),
             })
             .actions(overflow)
+            .actions(stars)
             .tools(self.toolbar.clone())
             .drag_start(move |event, window, cx| {
                 window.prevent_default();
